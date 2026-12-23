@@ -62,6 +62,42 @@ const check=()=>{
    test(html.includes('h2')&&!html.includes('undefined'),'stage '+state+' '+view.name)
   }
  }
+ // Ties use both score and conflict count, including at the shortlist boundary.
+ const tied=[9,8,7,6,5,5,5,5,4].map((score,i)=>({score,neg:i===7?['conflict']:[]}))
+ test(shortlist(tied).length===7,'keep exact ties only')
+ test(shortlist(tied.slice(0,5)).length===5&&shortlist([]).length===0,'short and empty')
+ const solid={...fresh(),state:'solid',shape:['crystal'],colour:'clear'}
+ for(let id of [1450,855]){
+  for(let colour of ['white','clear']){
+   const hit=rank({...solid,colour}).find(a=>a.x.id===id)
+   test(hit.pos.some(v=>v.includes('appearance'))&&!hit.neg.length,'documented colour '+id+' '+colour)
+  }
+ }
+ test(rank(solid).find(a=>a.x.id===1416).neg.length===1,'retain distinct colours')
+ const prep={...solid,colour:'white',basis:'other',ph:'9',concentration:'100',step:2}
+ const urea=patch=>rank({...prep,...patch}).find(a=>a.x.id===595)
+ test(urea({}).pos.some(t=>t.includes('100 g/L')),'urea reference value')
+ test(!urea({ph:'8.5'}).neg.length,'single point is not an exclusion')
+ test(!urea({concentration:''}).neg.length,'broad pH band')
+ test(!urea({basis:'unknown'}).screen,'no basis means no pH score')
+ test(!urea({concentration:'10'}).pos.some(t=>t.includes('100 g/L')),'do not extrapolate')
+ for(let ph of ['7.5','9.5'])test(urea({ph,concentration:'480'}).screen===1,'range endpoints')
+ test(urea({ph:'6.5',concentration:'480'}).neg.length===1,'outside range')
+ for(const x of DB.filter(x=>x.phRefs)){
+  for(const r of x.phRefs)test(r.gL>0&&r.url.startsWith('https://')&&(r.point!=null||r.min<=r.max),'pH metadata')
+ }
+ const legacy={...prep};delete legacy.concentration
+ const loadCase=sample=>readCase({tool:'ChemPath',version:3,case:sample})
+ test(loadCase(legacy).concentration==='','legacy case without mass basis')
+ assert.throws(()=>loadCase({...prep,concentration:'-4'}))
+ assert.throws(()=>loadCase({...prep,basis:'unknown'}))
+ s=loadCase(prep)
+ test(evidence().includes('100 g/L')&&screening().includes('field-concentration'),'record and render preparation')
+ chooseState('gas');test(!s.concentration,'clear incompatible preparation')
+ s={...solid,colour:'white'}
+ const rows=shortlist(rank(s))
+ test(rows.length>5&&conclusionData(s).shortlist.length===rows.length,'case export includes ties')
+ test((concluding(true).match(/class="line"/g)||[]).length===rows.length,'printed ties')
  console.log(`${checks} checks passed, plus rejection of two invalid case files.`)
 }
 vm.runInNewContext(code.replace(/\nstart\(\)\s*$/,'')+'\n('+check.toString()+')()',{assert,console})

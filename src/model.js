@@ -25,7 +25,7 @@ const ions={chloride:'Chloride',sulphate:'Sulphate',sulphite:'Sulphite',carbonat
 const ionMarkers={chloride:/Cl(?![a-zO])/,sulphate:/SO4/,sulphite:/SO3/,carbonate:/(?:Ca|Na2|K2|Mg|Ba|Ni|Pb|Sr|Li2)CO3/,bicarbonate:/HCO3/,nitrate:/NO3/,phosphate:/PO4/,ammonium:/NH4/,fluoride:/F(?![a-z])/}
 const elements=[...new Set(DB.flatMap(x=>x.formula.match(/[A-Z][a-z]?/g)||[]))].sort()
 const formsFor=state=>state==='liquid'?['viscous','oily','layers','suspended']:state==='gas'?[]:state==='sludge'?['viscous','oily','layers','suspended','granules']:['powder','crystal','granules','pieces','hygroscopic']
-const fresh=()=>({step:0,title:'',state:'',colour:'',shape:[],observed:{},appearance:'',sector:'',source:'',inventory:[],notes:'',water:'',ph:'',basis:'unknown',density:'',acid:'',screenNote:'',lab:[],verdict:''})
+const fresh=()=>({step:0,title:'',state:'',colour:'',shape:[],observed:{},appearance:'',sector:'',source:'',inventory:[],notes:'',water:'',ph:'',basis:'unknown',concentration:'',density:'',acid:'',screenNote:'',lab:[],verdict:''})
 const example=()=>({...fresh(),title:'WT-024 · White powder',state:'solid',colour:'white',shape:['powder','crystal'],sector:'water',source:'Water treatment chemical store',inventory:[1044,1135,1193,408,2001,952,1197],appearance:'Dry white crystalline powder in an unlabelled bag.',notes:'Demonstration case. The seven inventory entries are illustrative, not a closed list.'})
 const positives=s=>Object.keys(signals).filter(k=>s.observed[k]==='yes')
 const specialist=s=>s.state==='gas'||s.water==='reacts'||positives(s).some(k=>['pressure','heat','radiation','reactivity'].includes(k))
@@ -38,6 +38,39 @@ const usefulDensity=s=>s.state==='liquid'&&numeric(s.density,.01,25)
 const carbonate=x=>ionMarkers.carbonate.test(x.formula)||ionMarkers.bicarbonate.test(x.formula)
 const relevant=(x,s)=>s.state==='unknown'||(s.state==='sludge'?x.state!=='gas':s.state===x.state)
 const dbSource=x=>x.url||`https://inchem.org/documents/icsc/icsc/eics${String(x.id).padStart(4,'0')}.htm`
+// Match the documented preparation only. A point is not a tolerance interval.
+const phReferenceText=r=>(r.point!=null?'≈ '+r.point:r.min+'–'+r.max)+' at '+r.gL+' g/L, '+r.temp+' °C'
+const concentrationKnown=s=>s.basis==='other'&&numeric(s.concentration,0.0001,5000)
+const preparation=s=>basisLabels[s.basis]+(concentrationKnown(s)?' · '+s.concentration+' g/L':'')
+const phBands=x=>[x.ph,...(x.phAlt||[])].filter(Boolean)
+function comparePH(x,s,add,unknown){
+ const p=+s.ph
+ if(!x.ph||s.basis==='unknown'){unknown.push('Comparable pH');return 0}
+ if(x.id===1044&&s.basis==='one'){
+  if(p>=8&&p<=8.6){add(6,'pH fits the 1% reference range');return 1}
+  add(-5,'Outside the 1% pH reference range');return 0
+ }
+ const ref=concentrationKnown(s)&&x.phRefs?.find(r=>r.gL===+s.concentration)
+ if(ref){
+  if(ref.point===p||(p>=ref.min&&p<=ref.max)){
+   add(3,'Consistent with reference pH '+phReferenceText(ref));return 1
+  }
+  if(ref.point==null){
+   add(-1,'Outside reference pH '+phReferenceText(ref)+' · review conditions');return 0
+  }
+  // A different value from a single example is not an exclusion.
+ }
+ const bands=phBands(x),band=phBand(p)
+ if(bands.includes(band)){
+  add(s.basis==='other'||bands.length>1?1:3,phLabels[band]+' pH (broad band)');return 1
+ }
+ const order=['acid','neutral','mild','base'],j=order.indexOf(band)
+ const delta=Math.min(...bands.map(v=>Math.abs(order.indexOf(v)-j)))
+ const close=bands.some(v=>Math.abs(order.indexOf(v)-j)===1&&Math.abs(p-[6,8,10][Math.min(order.indexOf(v),j)])<.4)
+ if(close)unknown.push('pH near a band boundary')
+ else add(s.basis==='other'?-1:delta>1?-5:-2,'Typical pH differs')
+ return 0
+}
 function rank(s){
  if(!s.state)return []
  const signal=positives(s)
@@ -63,18 +96,7 @@ function rank(s){
    else if(s.water==='reacts'||x.water==='reacts')unknown.push('Reaction needs review')
    else add(mixed(s)?-1:[s.water,x.water].includes('partial')?-2:-6,'Water behaviour differs')
   }
-  if(usablePH(s)){
-   if(!x.ph||s.basis==='unknown')unknown.push('Comparable pH')
-   else{
-    const p=+s.ph, band=phBand(p),delta=Math.abs(['acid','neutral','mild','base'].indexOf(x.ph)-['acid','neutral','mild','base'].indexOf(band))
-    if(x.id===1044&&s.basis==='one'){
-     if(p>=8&&p<=8.6){add(6,'pH fits the 1% reference range');screen++}
-     else add(-5,'Outside the 1% pH reference range')
-    }else if(delta===0){add(s.basis==='other'?1:3,phLabels[x.ph]+' pH');screen++}
-    else if(delta===1&&Math.abs(p-[6,8,10][Math.min(['acid','neutral','mild','base'].indexOf(x.ph),['acid','neutral','mild','base'].indexOf(band))])<.4)unknown.push('pH near a band boundary')
-    else add(s.basis==='other'?-1:delta>1?-5:-2,'Typical pH differs')
-   }
-  }
+  if(usablePH(s))screen+=comparePH(x,s,add,unknown)
   if(usefulDensity(s)&&x.state==='liquid'){
    if(!x.density)unknown.push('Density')
    else if(Math.abs(x.density-s.density)<=.06){add(3,'Similar density');screen++}
@@ -93,6 +115,13 @@ function rank(s){
  })
  return results.sort((a,b)=>b.score-a.score||a.neg.length-b.neg.length)
 }
+// Match both sort keys. Storage order is only a display convention.
+const tiedRank=(a,b)=>a.score===b.score&&a.neg.length===b.neg.length
+function shortlist(all,limit=5){
+ let end=Math.min(limit,all.length)
+ while(end>0&&end<all.length&&tiedRank(all[end-1],all[end]))end++
+ return all.slice(0,end)
+}
 function leaders(all){
  if(!all.length)return []
  return all.filter(a=>a.score>=all[0].score-3&&a.score>=0)
@@ -108,7 +137,7 @@ function summaryOf(s,all){
   return ['Lab-reported constituent',`${m.x.name} was identified in the submitted sample according to the recorded report. ${mixed(s)?'Other phases remain unresolved. ':''}The identification does not establish purity or representativeness of the entire lot.`]
  }
  if(!best||best.score<=0||!best.pos.length)return ['Unresolved','There is insufficient matching evidence. Review the sample origin or consider substances beyond this library.']
- const tied=all.filter(a=>a.score===best.score)
+ const tied=all.filter(a=>tiedRank(a,best))
  if(tied.length>1)return ['Unresolved',`${tied.length} profiles share the highest rank. No single identity is supported.`]
  if(best.neg.length)return ['Evidence needs review',`${best.x.name} ranks first but has conflicting observations. Review the sample and analytical basis.`]
  if(!best.lab&&!best.screen&&!best.context)return ['Preliminary shortlist','Appearance alone cannot identify the material. Check site records and independent findings.']
@@ -139,12 +168,12 @@ function nextCheck(s,all){
  if(mixed(s)&&!s.screenNote&&!s.lab.length&&!s.water&&!s.ph)return say('matrix')
  if(usablePH(s)&&s.basis==='unknown')return say('basis')
  let top=leaders(all)
- if(top.length<2)top=all.filter(a=>a.score>0).slice(0,5)
+ if(top.length<2)top=shortlist(all.filter(a=>a.score>0))
  if(top.length<2)return say('lab')
  const keys=[]
  if(!s.colour)keys.push(['colour',x=>x.color[0],1.1])
  if(!s.water)keys.push(['water',x=>x.water!=='reacts'?x.water:'',.94])
- if(!s.ph&&s.water!=='low'&&s.water!=='na')keys.push(['ph',x=>x.ph,1.0])
+ if(!s.ph&&s.water!=='low'&&s.water!=='na')keys.push(['ph',x=>x.phAlt?null:x.ph,1.0])
  if(!s.density&&s.state==='liquid')keys.push(['density',x=>x.density?Math.round(x.density*10)/10:null,.9])
  let max=0,best=say('lab')
  for(const [k,lookup,cost] of keys){
@@ -174,7 +203,7 @@ function labPlan(s,all){
  if(s.state==='gas')return [{id:'gas',title:'Specialist gas analysis',text:'Ask a qualified gas laboratory to identify the contents using a pressure-compatible method. Provide cylinder records and existing monitor readings.',done:done('gas')}]
  if(specialist(s))add('specialist','Reactivity and containment review','Ask the appropriate specialist to review the recorded hazard and determine suitable analytical conditions before routine analysis.')
  if(mixed(s))add('phase','Phase-specific characterisation','Request a phase description and separate findings for the relevant fractions. A single result may represent one component only.')
- let targets=top.slice(0,3).map(a=>a.x.name)
+ let targets=shortlist(top,3).map(a=>a.x.name)
  const candidates=targets.length>0&&top.length<9&&head.score>=4?` Compare against ${targets.join(', ')}.`:''
  const org=top.some(a=>[15,44,57,58,78,87,179,270,363,367,554,624,663,1400,1561,76,81,84,88,279,321].includes(a.x.id))
  if(s.state==='solid'||s.state==='sludge'){
@@ -197,6 +226,6 @@ function labPlan(s,all){
 }
 function conclusionData(s){
  const all=rank(s)
- return {conclusion:summaryOf(s,all),suggestedCheck:nextCheck(s,all),analysis:labPlan(s,all),observations:positives(s).map(k=>signals[k][0]),shortlist:all.filter(a=>a.pos.length||a.neg.length).slice(0,10).map(({x,pos,neg,unknown})=>({name:x.name,cas:x.cas,formula:x.formula,support:pos,conflicts:neg,unavailable:unknown,reference:dbSource(x)}))}
+ return {conclusion:summaryOf(s,all),suggestedCheck:nextCheck(s,all),analysis:labPlan(s,all),observations:positives(s).map(k=>signals[k][0]),shortlist:shortlist(all).filter(a=>a.pos.length||a.neg.length).map(({x,pos,neg,unknown})=>({name:x.name,cas:x.cas,formula:x.formula,support:pos,conflicts:neg,unavailable:unknown,reference:dbSource(x)}))}
 }
 

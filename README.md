@@ -34,3 +34,32 @@ node tests/cases.cjs
 - `docs/index.html` is the generated application. Rebuild it after editing the source and commit it with those changes.
 
 GitHub Pages uses **Deploy from a branch**, **main**, **/docs**. The published folder contains only the standalone page and the empty `.nojekyll` marker.
+
+## Interpreting the shortlist
+
+Scores are ordered from highest to lowest, then by fewest conflicts. The shortlist includes everyone tied with the fifth entry on both keys. The order within an exact tie reflects reference file order. Some profiles list both white and colourless to cover different appearances of the bulk solid and individual crystals.
+
+Under **Simple tests**, choose **Other documented preparation** to enter a reported solution concentration in g/L. The reference profiles for urea, potassium chloride, sodium metabisulphite and copper(II) sulphate pentahydrate include supplier values for specific concentrations. Conditions and source links are in the profile. A single reported pH is a reference point only. The scorer does not infer concentrations from notes or interpolate between concentrations. Older case files without this optional field still open.
+
+## Reproduce the benchmark
+
+Run from the repository root after building the HTML.
+
+```sh
+node tests/benchmark.cjs
+node tests/benchmark.cjs --original
+node tests/benchmark.cjs --json
+```
+
+To compare a previous build, supply the path to a trusted local copy of its HTML with `--html=path/to/index.html`. The runner executes the embedded JavaScript. It verifies the IDs and order in the generated shortlist markup using a minimal DOM stub. It does not drive a web browser.
+
+The fixture contains 100 distinct CAS numbers. The first 20 revisit earlier examples. Four groups of five deliberately ambiguous cases cover salts, fillers, detergent chemicals and solvents. The remaining 60 cover further industrial solids and liquids. These are synthetic inputs informed by the linked reference properties. Colours, forms, sectors, rounded densities, water categories and illustrative pH readings are scenario assumptions. Reference sources may overlap with the application library. No names, inventory IDs or lab results enter the ranking. These are software comparisons, not validated detection rates or instructions to test unknown samples.
+
+- **visual** uses state, colour, form and any recorded behaviour.
+- **before** adds the process sector where given.
+- **water** adds the reported water behaviour.
+- **after** includes available pH and density evidence. The original preparation information is entered as g/L only when documented in those units.
+- **legacy** omits the numeric concentration. **noSector** removes the process context from the screened case.
+- **first5** counts the first five positions only. **anyOrder** requires the entire tie group to fit within those five. **displayed** counts the full shortlist, including additional tied entries. **uniqueFirst** requires an unshared lead.
+
+The benchmark checks the exact profile for each chemical. A miss for one hydrate or concentration still counts as a miss even if a related form appears.
