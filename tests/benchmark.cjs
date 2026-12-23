@@ -1,10 +1,14 @@
 // Run the built app's actual case reader, ranking and shortlist renderer.
-// Usage: node tests/benchmark.cjs [--original] [--json] [--html=docs/index.html]
+// Usage: node tests/benchmark.cjs [--original | --holdout | --extra] [--json] [--html=docs/index.html]
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
 const vm = require('node:vm')
-const tests = require('./benchmark.json')
+const fixed = require('./benchmark.json')
+const holdout = require('./holdout.json')
+const extra = require('./supplemental.json')
 const args = process.argv.slice(2)
+const tests = args.includes('--holdout')?holdout:fixed
+if(['--holdout','--original','--extra'].filter(f=>args.includes(f)).length>1)throw Error('Select only one cohort')
 const path = args.find(v=>v.startsWith('--html='))?.slice(7) || 'docs/index.html'
 const code = fs.readFileSync(path,'utf8').split('<script>')[1].split('</script>')[0]
 const nodes = {}
@@ -13,7 +17,7 @@ const document = {body:{dataset:{}}, getElementById(id){
 }}
 const app = vm.runInNewContext(code.replace(/\nstart\(\)\s*$/,'')+`
 ;({
-  get,fresh,colours,appearances,sectors,waterLabels,
+  get,fresh,colours,appearances,sectors,waterLabels, next:()=>nextCheck(s,rank(s)),
   run(input){
     s=readCase({tool:'ChemPath',version:3,case:input})
     draw()
@@ -21,8 +25,12 @@ const app = vm.runInNewContext(code.replace(/\nstart\(\)\s*$/,'')+`
   }
 })`,{document})
 const expanded = code.includes('function shortlist(')
-assert.equal(new Set(tests.map(t=>t.target)).size,100)
-assert.equal(new Set(tests.map(t=>app.get(t.target).cas)).size,100)
+assert.equal(fixed.length,100)
+assert.equal(holdout.length,20)
+assert.equal(new Set([...fixed,...holdout].map(t=>app.get(t.target).cas)).size,120)
+assert.equal(Object.keys(extra).length,15)
+assert(Object.keys(extra).every(k=>fixed.some(t=>t.target===+k)))
+if(args.includes('--extra'))assert('solidDensity' in app.fresh(),'This version does not support supplementary screens')
 
 function score(input, target) {
   // Only the evidence is passed to the app. The answer key stays outside.
@@ -37,7 +45,7 @@ function score(input, target) {
   const expected = expanded ? ranked.filter((v,i)=>i<5 || (v.score===fifth.score && v.neg.length===fifth.neg.length)) : ranked.slice(0,5)
   assert.deepEqual(ids, Array.from(expected, v=>v.x.id))
   return {
-    rank:index+1,lo:ties[0],hi:ties.at(-1),size:ids.length,shown:ids.includes(target),
+    next:app.next().name,rank:index+1,lo:ties[0],hi:ties.at(-1),size:ids.length,shown:ids.includes(target),
     top:ranked.slice(0,5).map(v=>v.x.name),score:hit.score,
     support:hit.pos,conflicts:hit.neg,missing:hit.unknown
   }
@@ -46,7 +54,8 @@ function evaluate({target,obs,sector,screen,detail,refs,group}) {
   const visual = {...app.fresh(),...obs}
   const before = {...visual,sector,step:1}
   const water = {...before,step:2,water:screen.water}
-  const after = {...water,...screen}
+  const supplement = args.includes('--extra')?extra[target]:undefined
+  const after = {...water,...screen,...supplement}
   const legacy = {...after}
   delete legacy.concentration
   const {name,cas} = app.get(target)
@@ -57,7 +66,7 @@ function evaluate({target,obs,sector,screen,detail,refs,group}) {
     sector:app.sectors[sector]||'Unspecified',
     tests:[app.waterLabels[screen.water],screen.ph?'pH '+screen.ph+' ('+detail+')':
        screen.density?screen.density+' g/mL':''].filter(Boolean).join(' · '),
-    states:[visual,before,after],
+    supplement,states:[visual,before,after],
     visual:score(visual,target),before:score(before,target),water:score(water,target),
     after:score(after,target),legacy:score(legacy,target),
     noSector:score({...after,sector:''},target)
@@ -66,7 +75,7 @@ function evaluate({target,obs,sector,screen,detail,refs,group}) {
 const results = tests.slice(0,args.includes('--original')?20:100).map(evaluate)
 if(args.includes('--json'))console.log(JSON.stringify(results))
 else {
-  for(const group of ['All','Original 20','Additional 60','Challenge 20']){
+  for(const group of tests===holdout?['Holdout']:['All','Original 20','Additional 60','Challenge 20']){
     const rows=results.filter(r=>group==='All'||group===r.group||
       group==='Challenge 20'&&!['Original 20','Additional 60'].includes(r.group))
     if(!rows.length)continue

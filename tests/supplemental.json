@@ -1,0 +1,52 @@
+{
+  "184": {
+    "ionScreen": "nitrate",
+    "solidDensity": "2.1"
+  },
+  "185": {
+    "ionScreen": "nitrate",
+    "solidDensity": "2.25"
+  },
+  "329": {
+    "solidDensity": "2.75"
+  },
+  "351": {
+    "solidDensity": "3.95"
+  },
+  "359": {
+    "solidDensity": "2.55"
+  },
+  "808": {
+    "solidDensity": "2.65"
+  },
+  "827": {
+    "solidDensity": "4.4"
+  },
+  "952": {
+    "ionScreen": "sulphate",
+    "solidDensity": "2.65"
+  },
+  "1144": {
+    "solidDensity": "2.6"
+  },
+  "1178": {
+    "solidDensity": "2.5"
+  },
+  "1197": {
+    "ionScreen": "sulphate",
+    "solidDensity": "2.6"
+  },
+  "1451": {
+    "ionScreen": "sulphate",
+    "solidDensity": "2.68"
+  },
+  "1469": {
+    "solidDensity": "2.48"
+  },
+  "1588": {
+    "solidDensity": "2.3"
+  },
+  "1744": {
+    "solidDensity": "2.13"
+  }
+}

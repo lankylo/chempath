@@ -25,7 +25,7 @@ const ions={chloride:'Chloride',sulphate:'Sulphate',sulphite:'Sulphite',carbonat
 const ionMarkers={chloride:/Cl(?![a-zO])/,sulphate:/SO4/,sulphite:/SO3/,carbonate:/(?:Ca|Na2|K2|Mg|Ba|Ni|Pb|Sr|Li2)CO3/,bicarbonate:/HCO3/,nitrate:/NO3/,phosphate:/PO4/,ammonium:/NH4/,fluoride:/F(?![a-z])/}
 const elements=[...new Set(DB.flatMap(x=>x.formula.match(/[A-Z][a-z]?/g)||[]))].sort()
 const formsFor=state=>state==='liquid'?['viscous','oily','layers','suspended']:state==='gas'?[]:state==='sludge'?['viscous','oily','layers','suspended','granules']:['powder','crystal','granules','pieces','hygroscopic']
-const fresh=()=>({step:0,title:'',state:'',colour:'',shape:[],observed:{},appearance:'',sector:'',source:'',inventory:[],notes:'',water:'',ph:'',basis:'unknown',concentration:'',density:'',acid:'',screenNote:'',lab:[],verdict:''})
+const fresh=()=>({step:0,title:'',state:'',colour:'',shape:[],observed:{},appearance:'',sector:'',source:'',inventory:[],notes:'',water:'',ph:'',basis:'unknown',concentration:'',density:'',solidDensity:'',ionScreen:'',acid:'',screenNote:'',lab:[],verdict:''})
 const example=()=>({...fresh(),title:'WT-024 · White powder',state:'solid',colour:'white',shape:['powder','crystal'],sector:'water',source:'Water treatment chemical store',inventory:[1044,1135,1193,408,2001,952,1197],appearance:'Dry white crystalline powder in an unlabelled bag.',notes:'Demonstration case. The seven inventory entries are illustrative, not a closed list.'})
 const positives=s=>Object.keys(signals).filter(k=>s.observed[k]==='yes')
 const specialist=s=>s.state==='gas'||s.water==='reacts'||positives(s).some(k=>['pressure','heat','radiation','reactivity'].includes(k))
@@ -35,6 +35,11 @@ const observedResult=v=>v!==''&&v!=='na'&&v!=='unknown'&&v!=='nd'&&v!=='uncertai
 const numeric=(v,min,max)=>v!==''&&Number.isFinite(+v)&&+v>=min&&+v<=max
 const usablePH=s=>s.state!=='gas'&&numeric(s.ph,-2,16)
 const usefulDensity=s=>s.state==='liquid'&&numeric(s.density,.01,25)
+const screenIons={chloride:'Chloride',nitrate:'Nitrate',sulphate:'Sulphate'}
+const solidReading=s=>s.state==='solid'&&numeric(s.solidDensity,.01,25)
+const densityLabel=r=>r.join('–')+' g/cm³'
+const rhoDistance=(n,r)=>Math.max(0,(r[0]-n)/r[0],(n-r.at(-1))/r.at(-1))
+const recordedIon=(s,key)=>s.lab.some(r=>r.outcome==='ion'&&r.target===key)
 const carbonate=x=>ionMarkers.carbonate.test(x.formula)||ionMarkers.bicarbonate.test(x.formula)
 const relevant=(x,s)=>s.state==='unknown'||(s.state==='sludge'?x.state!=='gas':s.state===x.state)
 const dbSource=x=>x.url||`https://inchem.org/documents/icsc/icsc/eics${String(x.id).padStart(4,'0')}.htm`
@@ -71,6 +76,13 @@ function comparePH(x,s,add,unknown){
  else add(s.basis==='other'?-1:delta>1?-5:-2,'Typical pH differs')
  return 0
 }
+// Partial normalisation of comparable evidence. Missing references cannot earn
+// matches or count as conflicts. Cap the adjustment to protect sparse profiles.
+function evidenceScore(points,available,missing){
+ if(points<=0||!missing||!available)return points
+ const scale=Math.sqrt(1+missing/(available+4))
+ return Math.round((points+Math.min(1.5,points*(scale-1)))*100)/100
+}
 function rank(s){
  if(!s.state)return []
  const signal=positives(s)
@@ -78,29 +90,58 @@ function rank(s){
   const pos=[],neg=[],unknown=[]
   let score=0,screen=0,lab=false,exact=false,context=0
   const add=(n,why)=>{score+=n;(n>0?pos:neg).push(why)}
+  let available=0,missing=0,compared=0,unavailable=0
+  function channel(has,weight){
+   if(has){available+=weight;compared++}
+   else{missing+=weight;unavailable++}
+  }
   if(!relevant(x,s))add(-6,'Lab identity differs from the recorded physical state')
   if(s.colour&&s.colour!=='mixed'){
+   channel(x.color.length,3)
    if(x.color.includes(s.colour))add(3,colours[s.colour]+' appearance')
    else if(x.color.length)add(mixed(s)?-1:-5,'Typical colour differs')
    else unknown.push('Colour')
   }
   const forms=s.shape.filter(k=>x.shape.includes(k))
   if(forms.length)add(Math.min(2,forms.length),forms.map(k=>appearances[k]).join(', '))
+  // Keep inventory, process, lab and hazard points outside normalisation.
+  const appearanceScore=score
+  score=0
   if(s.sector&&x.industry.includes(s.sector)){add(2,'Process association');context++}
   if(s.inventory.includes(x.id)){add(6,'On site inventory');context++}
   const matched=signal.filter(k=>x.sig.includes(k))
   if(matched.length)add(Math.min(3,matched.length*1.5),'Reported behaviour may fit')
+  const prior=score
+  score=appearanceScore
   if(s.state!=='gas'&&observedResult(s.water)){
+   if(s.water!=='reacts'&&x.water!=='reacts')channel(x.water,4)
    if(!x.water)unknown.push('Water behaviour')
    else if(s.water===x.water){add(4,waterLabels[x.water]);screen++}
    else if(s.water==='reacts'||x.water==='reacts')unknown.push('Reaction needs review')
    else add(mixed(s)?-1:[s.water,x.water].includes('partial')?-2:-6,'Water behaviour differs')
   }
-  if(usablePH(s))screen+=comparePH(x,s,add,unknown)
+  if(usablePH(s)){
+   if(s.basis!=='unknown')channel(x.ph,s.basis==='other'?1:3)
+   screen+=comparePH(x,s,add,unknown)
+  }
   if(usefulDensity(s)&&x.state==='liquid'){
+   channel(x.density,3)
    if(!x.density)unknown.push('Density')
    else if(Math.abs(x.density-s.density)<=.06){add(3,'Similar density');screen++}
    else if(Math.abs(x.density-s.density)>.15)add(-4,'Reference density differs')
+  }
+  if(solidReading(s)&&x.state==='solid'){
+   channel(x.rho,3)
+   if(!x.rho)unknown.push('Solid density')
+   else{
+    const delta=rhoDistance(+s.solidDensity,x.rho)
+    if(delta<=.06){add(3,'Similar solid density · '+densityLabel(x.rho));screen++}
+    else if(delta>.18)add(-3,'Solid density differs')
+   }
+  }
+  score=evidenceScore(score,available,missing)+prior
+  if(s.state==='solid'&&s.ionScreen&&x.screenIon===s.ionScreen&&!recordedIon(s,s.ionScreen)){
+   add(2,screenIons[s.ionScreen]+' screen supports this family');screen++
   }
   if(s.state!=='gas'&&s.acid==='yes'&&carbonate(x))add(1,'Reported bubbling is consistent, but non-specific')
   for(const r of s.lab){
@@ -111,7 +152,7 @@ function rank(s){
    if(r.outcome==='possible'){add(9,methods[r.method]+' tentative match');lab=true}
    if(r.outcome==='excluded')add(-8,'Target below reporting limit')
   }
-  return {x,pos,neg,unknown,score,screen,lab,exact,context}
+  return {x,pos,neg,unknown,score,screen,lab,exact,context,compared,total:compared+unavailable}
  })
  return results.sort((a,b)=>b.score-a.score||a.neg.length-b.neg.length)
 }
@@ -151,6 +192,8 @@ const tests={
  colour:['Colour','A documented colour can distinguish several of these profiles.'],
  water:['Water solubility','Compare documented water behaviour at similar temperatures and concentrations.'],
  ph:['Aqueous pH','Record the concentration or sample basis with the pH. A neat solvent or dry powder has no directly comparable aqueous pH.'],
+ solidDensity:['Solid density','Check an existing particle or true density result. Bulk and tapped densities are not comparable.'],
+ ionScreen:['Ion screening record','Review an existing positive chloride, sulphate or nitrate screen on a compatible sample. Other ions or mixtures can interfere.'],
  density:['Liquid density','Compare existing density data at a known temperature and concentration.'],
  specialist:['Specialist review','Use records and specialist findings while the suspected hazard is assessed. Defer routine physical testing.'],
  lab:['Targeted analysis','The remaining simple checks have limited power to separate the leading candidates.'],
@@ -158,40 +201,51 @@ const tests={
  review:['Review the laboratory report','Check the lab identification, sample reference, scope and conflicts before signing off.'],
  matrix:['Phase information','Compare the solid and liquid fractions separately. Record which phase each result describes.']
 }
+function compareChecks(s,top){
+ const keys=[]
+ const push=(id,read,weight,different,describe)=>keys.push({id,read,weight,different,describe})
+ const separate=(a,b)=>!a.some(k=>b.includes(k))
+ if(!s.colour)push('colour',x=>x.color.length?x.color:null,1.1,separate,a=>a.map(k=>colours[k]).join(' or '))
+ if(!s.water)push('water',x=>x.water==='reacts'||x.reviewWater?null:x.water,.94,(a,b)=>a!==b,k=>waterLabels[k])
+ if(!s.ph&&!['low','na'].includes(s.water))push('ph',x=>x.ph?phBands(x):null,1,separate,a=>a.map(k=>phLabels[k]).join(' or '))
+ if(!s.density&&s.state==='liquid')push('density',x=>x.density,.9,(a,b)=>Math.abs(a-b)>.15,n=>'≈ '+n+' g/mL')
+ if(s.state==='solid'&&!s.solidDensity)push('solidDensity',x=>x.rho,.52,(a,b)=>a.at(-1)*1.18<b[0]||b.at(-1)*1.18<a[0],densityLabel)
+ if(s.state==='solid'&&!s.ionScreen&&!['low','na'].includes(s.water)&&!s.lab.some(r=>r.outcome==='ion'))
+  push('ionScreen',x=>x.screenIon,.78,(a,b)=>a!==b,k=>screenIons[k])
+ const candidates=[]
+ for(const {id,read,weight,different,describe} of keys){
+  const known=top.map(a=>({x:a.x,value:read(a.x),weight:1/(1+top[0].score-a.score)})).filter(v=>v.value)
+  let pairs=0,impact=0,example,peak=0
+  for(let i=0;i<known.length;i++)for(let j=i+1;j<known.length;j++){
+   const a=known[i],b=known[j]
+   if(!different(a.value,b.value))continue
+   const strength=a.weight*b.weight
+   pairs++;impact+=strength
+   if(strength>peak){example=[a,b];peak=strength}
+  }
+  if(!pairs)continue
+  const [a,b]=example
+  candidates.push({id,pairs,known:known.length,total:top.length,
+   utility:impact*weight*known.length/top.length,
+   detail:a.x.name+' ('+describe(a.value)+') and '+b.x.name+' ('+describe(b.value)+') differ on this check.'})
+ }
+ return candidates.sort((a,b)=>b.utility-a.utility)
+}
 function nextCheck(s,all){
  const say=k=>({id:k,name:tests[k][0],why:tests[k][1]})
  if(s.observed.radiation==='yes')return {id:'specialist',name:'Radiation protection review',why:'Keep clear and notify the radiation protection officer and relevant authority. Use the NNR emergency channel for applicable South African incidents.'}
  if(specialist(s))return say('specialist')
  if(s.lab.some(r=>r.outcome==='match'))return say('review')
  if(s.state==='unknown')return {id:'state',name:'Physical state',why:'Check the sample description and process records to determine the material form.'}
- if(!s.state||(!s.inventory.length&&!s.sector&&s.step<2&&!s.water&&!s.ph&&!s.density&&!s.lab.length))return say('inventory')
+ if(!s.state||(!s.inventory.length&&!s.sector&&s.step<2&&!s.water&&!s.ph&&!s.density&&!s.solidDensity&&!s.ionScreen&&!s.lab.length))return say('inventory')
  if(mixed(s)&&!s.screenNote&&!s.lab.length&&!s.water&&!s.ph)return say('matrix')
  if(usablePH(s)&&s.basis==='unknown')return say('basis')
- let top=leaders(all)
- if(top.length<2)top=shortlist(all.filter(a=>a.score>0))
+ const top=leaders(all)
  if(top.length<2)return say('lab')
- const keys=[]
- if(!s.colour)keys.push(['colour',x=>x.color[0],1.1])
- if(!s.water)keys.push(['water',x=>x.water!=='reacts'?x.water:'',.94])
- if(!s.ph&&s.water!=='low'&&s.water!=='na')keys.push(['ph',x=>x.phAlt?null:x.ph,1.0])
- if(!s.density&&s.state==='liquid')keys.push(['density',x=>x.density?Math.round(x.density*10)/10:null,.9])
- let max=0,best=say('lab')
- for(const [k,lookup,cost] of keys){
-  let count=0,pair
-  for(let i=0;i<top.length;i++)for(let j=i+1;j<top.length;j++){
-   let a=top[i].x,b=top[j].x,u=lookup(a),v=lookup(b)
-   if(!u||!v||u===v||(k==='density'&&Math.abs(u-v)<.15)||(k==='colour'&&a.color.some(t=>b.color.includes(t))))continue
-   count++
-   if(!pair)pair=[a,b,u,v]
-  }
-  if(count*cost>max){
-   let [a,b,u,v]=pair
-   let desc=t=>k==='density'?`≈ ${t} g/mL`:(k==='ph'?phLabels:k==='colour'?colours:waterLabels)[t]
-   best={...say(k),detail:`${a.name} (${desc(u).toLowerCase()}) and ${b.name} (${desc(v).toLowerCase()}) differ on this check.`}
-   max=count*cost
-  }
- }
- return best
+ const choices=compareChecks(s,top)
+ if(!choices.length)return say('lab')
+ const [best,second]=choices
+ return {...say(best.id),...best,alternative:second?tests[second.id][0]:''}
 }
 function labPlan(s,all){
  const top=leaders(all),head=all[0]
@@ -209,6 +263,7 @@ function labPlan(s,all){
  if(s.state==='solid'||s.state==='sludge'){
   if(head&&[471,893].includes(head.x.id))add('raman','Raman spectroscopy','Ask the lab to assess the carbon structure against graphite and disordered carbon references.')
   add('xrd','Powder X-ray diffraction (XRD)','Identify crystalline phases in the original solid.'+candidates+' Report any unassigned peaks and limitations for amorphous material.')
+  if(screenIons[s.ionScreen]&&!recordedIon(s,s.ionScreen))add('ic','Ion chromatography','Ask the laboratory to verify the '+screenIons[s.ionScreen].toLowerCase()+' screen in a suitable fraction. A positive ion alone does not identify the salt.')
   if(top.some(a=>carbonate(a.x))||s.shape.includes('powder')&&top.length>8)add('ftir','Infrared spectroscopy (FTIR)','Compare the molecular fingerprint with authentic references, especially where carbonate and bicarbonate remain plausible. Overlapping bands can mask a mixture.')
   else add('icp','Elemental profile (ICP-OES)','Check major elements against the leading formulae. An element alone cannot distinguish compounds or oxidation states.')
  }
@@ -226,6 +281,6 @@ function labPlan(s,all){
 }
 function conclusionData(s){
  const all=rank(s)
- return {conclusion:summaryOf(s,all),suggestedCheck:nextCheck(s,all),analysis:labPlan(s,all),observations:positives(s).map(k=>signals[k][0]),shortlist:shortlist(all).filter(a=>a.pos.length||a.neg.length).map(({x,pos,neg,unknown})=>({name:x.name,cas:x.cas,formula:x.formula,support:pos,conflicts:neg,unavailable:unknown,reference:dbSource(x)}))}
+ return {conclusion:summaryOf(s,all),suggestedCheck:nextCheck(s,all),analysis:labPlan(s,all),observations:positives(s).map(k=>signals[k][0]),shortlist:shortlist(all).filter(a=>a.pos.length||a.neg.length).map(({x,pos,neg,unknown,compared,total})=>({compared,total,name:x.name,cas:x.cas,formula:x.formula,support:pos,conflicts:neg,unavailable:unknown,reference:dbSource(x)}))}
 }
 

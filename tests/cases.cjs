@@ -98,6 +98,41 @@ const check=()=>{
  const rows=shortlist(rank(s))
  test(rows.length>5&&conclusionData(s).shortlist.length===rows.length,'case export includes ties')
  test((concluding(true).match(/class="line"/g)||[]).length===rows.length,'printed ties')
+ // The fixed test set and the holdout are independent of these invariants.
+ test(evidenceScore(5,7,0)===5&&evidenceScore(0,0,4)===0,'no unearned support')
+ test(evidenceScore(-3,2,5)===-3&&evidenceScore(4,3,4)>4&&evidenceScore(4,3,400)<=5.5,'bounded incomplete evidence')
+ for(const x of DB){
+  if(x.rho)test(x.state==='solid'&&[1,2].includes(x.rho.length)&&x.rho.every(n=>n>0&&n<25)&&x.rho[0]<=x.rho.at(-1),'particle density '+x.id)
+  if(x.screenIon)test(x.state==='solid'&&screenIons[x.screenIon]&&ionMarkers[x.screenIon].test(x.formula),'ion tag '+x.id)
+  if(x.state==='solid')test(!!waterLabels[x.water],'water category '+x.id)
+ }
+ const salt={...solid,colour:'white',step:2,water:'soluble',basis:'one',ph:'7'}
+ const observed={...salt,solidDensity:'2.65',ionScreen:'sulphate'}
+ const row=(s,id)=>rank(s).find(a=>a.x.id===id)
+ test(row(observed,952).screen>row(salt,952).screen,'additional results provide support')
+ test(row(observed,952).pos.some(p=>p.includes('sulphate')||p.includes('Sulphate')),'ion support')
+ test(!row(observed,185).pos.some(p=>p.includes('screen supports')),'do not infer other ions')
+ const reported={...observed,lab:[{outcome:'ion',target:'sulphate',method:'ic',ref:'test'}]}
+ test(row(reported,952).score===row({...reported,ionScreen:''},952).score,'no double counting')
+ test(labPlan(observed,rank(observed)).some(m=>m.id==='ic'),'check a positive screen')
+ test(!labPlan({...salt,ionScreen:'uncertain'},rank(salt)).some(m=>m.id==='ic'),'inconclusive ion')
+ test(next({...observed,observed:{reactivity:'yes'}})==='specialist','override additional screens')
+ test(row({...salt,observed:{reactivity:'yes'}},1717).pos.some(p=>p.includes('soluble')),'solubility evidence with hazard')
+ const choice=nextCheck(salt,rank(salt))
+ test(choice.pairs>0&&choice.known<=choice.total&&choice.alternative,'coverage and next alternative')
+ test(!compareChecks(observed,leaders(rank(observed))).length,'do not repeat entered checks')
+ test(next({...salt,solidDensity:'2.6'})!=='solidDensity','avoid repeat')
+ test(row({...salt,solidDensity:'8.3'},952).neg.includes('Solid density differs'),'density conflict')
+ test(rhoDistance(4,[3.9,4.3])===0,'range match')
+ const oldCase={...observed};delete oldCase.solidDensity;delete oldCase.ionScreen
+ test(!loadCase(oldCase).solidDensity&&!loadCase(oldCase).ionScreen,'v3 compatibility')
+ for(const bad of [{solidDensity:'0'},{solidDensity:'NaN'},{ionScreen:'invalid'},{state:'liquid',shape:[]}])
+  assert.throws(()=>loadCase({...observed,...bad}))
+ s=loadCase(observed)
+ test(evidence().includes('2.65 g/cm³')&&evidence().includes('Sulphate')&&screening().includes('field-ionScreen'),'screen inputs and export')
+ test(conclusionData(s).shortlist[0].total>0,'include coverage in case')
+ chooseState('liquid')
+ test(!s.ionScreen&&!s.solidDensity&&!screening().includes('field-ionScreen'),'clear solid fields')
  console.log(`${checks} checks passed, plus rejection of two invalid case files.`)
 }
 vm.runInNewContext(code.replace(/\nstart\(\)\s*$/,'')+'\n('+check.toString()+')()',{assert,console})

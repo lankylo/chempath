@@ -61,6 +61,10 @@ function screening(){
  `<div class="two">${fld('ph','Reported pH','e.g. 8.3','number','min="-2" max="16" step="any" inputmode="decimal"')}${sel('basis','pH basis',basisLabels,'')}</div>
  <div id="prepMass" ${s.basis==='other'?'':'hidden'}>${fld('concentration','Reported concentration (g/L, optional)','e.g. 50','number','min="0.0001" max="5000" step="any" inputmode="decimal"')}<p class="meta">Use the documented mass per litre of solution. Record temperature in screening notes. Leave unknown values blank.</p></div>
  <div id="phInfo" class="small"></div>${s.state==='liquid'?fld('density','Liquid density (g/mL)','e.g. 0.87','number','min="0.01" max="25" step="any" inputmode="decimal"'):''}`+
+ (s.state==='solid'?`<div class="extraScreens"><h3>Additional solid screens</h3>
+ <p class="meta">Optional · Use existing documented results. Particle density excludes the spaces between grains. Bulk and tapped density cannot be used here.</p>
+ <div class="two">${fld('solidDensity','True solid density (g/cm³)','e.g. 2.65','number','min="0.01" max="25" step="any" inputmode="decimal"')}${sel('ionScreen','Positive ion screen',{...screenIons,uncertain:'Inconclusive'},'No positive result')}</div>
+ <p class="meta">A positive screen supports a family of salts. Record the method and any interference below. Enter confirmed results under Lab results.</p></div>`:'')+
  sel('acid','Existing record of bubbling on acid contact',{yes:'Bubbling reported',no:'No bubbling reported',uncertain:'Inconclusive',na:'Not applicable'},'No record')+
  '<p class="meta">Historical evidence only. Bubbling is non-specific. Acid contact can release toxic gases.</p>'+
  fld('screenNote','Screening notes','Sample fraction, conductivity, concentration, temperature or method','area')
@@ -77,7 +81,7 @@ function labScreen(){
 }
 function evidence(){
  const screen=s.state!=='gas'
- return terms([['Case',s.title||'Untitled case'],['Physical state',types[s.state]],['Colour',colours[s.colour]],['Appearance',s.shape.map(k=>appearances[k]).join(', ')],['Behaviour',Object.keys(signals).filter(k=>s.observed[k]&&s.observed[k]!=='unknown').map(k=>signals[k][0]+' — '+statusLabels[s.observed[k]]).join('\n')],['Observations',s.appearance],['Process',sectors[s.sector]],['Source',s.source],['Inventory',s.inventory.map(i=>get(i).name).join(', ')],['Context notes',s.notes],['Water behaviour',screen&&s.water?(waterLabels[s.water]||{uncertain:'Inconclusive',na:'Not applicable'}[s.water]):''],['pH',screen&&usablePH(s)?s.ph+' · '+preparation(s):''],['Liquid density',usefulDensity(s)?s.density+' g/mL':''],['Prior acid contact',screen&&s.acid?{yes:'Bubbling reported',no:'No bubbling reported',uncertain:'Inconclusive',na:'Not applicable'}[s.acid]:''],['Screening notes',s.screenNote],['Lab results',s.lab.map(r=>resultText(r)+'\n'+r.ref).join('\n\n')||'None recorded']])
+ return terms([['Case',s.title||'Untitled case'],['Physical state',types[s.state]],['Colour',colours[s.colour]],['Appearance',s.shape.map(k=>appearances[k]).join(', ')],['Behaviour',Object.keys(signals).filter(k=>s.observed[k]&&s.observed[k]!=='unknown').map(k=>signals[k][0]+' — '+statusLabels[s.observed[k]]).join('\n')],['Observations',s.appearance],['Process',sectors[s.sector]],['Source',s.source],['Inventory',s.inventory.map(i=>get(i).name).join(', ')],['Context notes',s.notes],['Water behaviour',screen&&s.water?(waterLabels[s.water]||{uncertain:'Inconclusive',na:'Not applicable'}[s.water]):''],['pH',screen&&usablePH(s)?s.ph+' · '+preparation(s):''],['Liquid density',usefulDensity(s)?s.density+' g/mL':''],['True solid density',solidReading(s)?s.solidDensity+' g/cm³':''],['Ion screen',s.state==='solid'&&s.ionScreen?(screenIons[s.ionScreen]||'Inconclusive'):''],['Prior acid contact',screen&&s.acid?{yes:'Bubbling reported',no:'No bubbling reported',uncertain:'Inconclusive',na:'Not applicable'}[s.acid]:''],['Screening notes',s.screenNote],['Lab results',s.lab.map(r=>resultText(r)+'\n'+r.ref).join('\n\n')||'None recorded']])
 }
 function concluding(print=false){
  const all=rank(s),[t,desc]=summaryOf(s,all),next=nextCheck(s,all)
@@ -93,7 +97,7 @@ function concluding(print=false){
 
 
 function detailsFor(a){
- return `<div class="detail">${a.pos.length?`<p><b class="tealtext">Supports</b> · ${e(a.pos.join(' · '))}</p>`:''}${a.neg.length?`<p><b class="red">Conflicts</b> · ${e(a.neg.join(' · '))}</p>`:''}${a.unknown.length?`<p class="small">Unresolved · ${e(a.unknown.join(', '))}</p>`:''}<p class="small">${e(a.x.cas)} · ${sourceLink(a.x)}</p>${btn('profile','View chemical profile','plain','',`data-id="${a.x.id}"`)}</div>`
+ return `<div class="detail">${a.total?`<p class="small"><b>Comparable fields</b> · ${a.compared} of ${a.total} across colour and physical screens</p>`:''}${a.x.reviewWater?'<p class="red">Water data are for identification only. Check specialist compatibility guidance before handling.</p>':''}${a.pos.length?`<p><b class="tealtext">Supports</b> · ${e(a.pos.join(' · '))}</p>`:''}${a.neg.length?`<p><b class="red">Conflicts</b> · ${e(a.neg.join(' · '))}</p>`:''}${a.unknown.length?`<p class="small">Unresolved · ${e(a.unknown.join(', '))}</p>`:''}<p class="small">${e(a.x.cas)} · ${sourceLink(a.x)}</p>${btn('profile','View chemical profile','plain','',`data-id="${a.x.id}"`)}</div>`
 }
 function candidate(a,all){
  let label=a.neg.length?'Review':a.exact?'Lab report':a.lab?'Supported':a.score<=0?'Weak fit':tiedRank(a,all[0])&&a.score>=4&&all.filter(v=>tiedRank(v,a)).length<4?'Leading':'Possible'
@@ -122,8 +126,8 @@ function side(){
  }
  r.innerHTML=`<div class="bar"><h2>${icon('stack')}Candidate shortlist</h2><span class="count ${all.length&&!vague?'good':''}">${!all.length?'0':vague?'Open':all[0].score<=0?'Review':shown.length>5?shown.length+' incl. ties':`Top ${shown.length}`}</span></div>${body}<div class="sideFoot">${all.length?btn('all',`Compare all ${all.length} profiles`,'plain','book'):`${icon('book')}${DB.length} chemical profiles in the library`}</div>`
  for(let d of r.querySelectorAll('details'))if(open.includes(d.dataset.id))d.open=true
- const c=nextCheck(s,all),jump={state:0,inventory:1,colour:0,water:2,ph:2,basis:2,matrix:2,density:2,lab:3,specialist:3,review:4}[c.id]
- $('nextCheck').innerHTML=!s.state?'':`<h3>${icon('bulb')}What should I check next?</h3><h4>${e(c.name)}</h4>${c.detail?`<p>${e(c.detail)}</p>`:''}<p>${e(c.why)}</p>${(c.id==='ph'||c.id==='water')?'<p>Only use compatible, documented results.</p>':''}${jump!==s.step?btn('goto','View '+stages[jump].toLowerCase(),'plain','',`data-step="${jump}"`):''}`
+ const c=nextCheck(s,all),jump={state:0,inventory:1,colour:0,water:2,ph:2,basis:2,matrix:2,density:2,solidDensity:2,ionScreen:2,lab:3,specialist:3,review:4}[c.id]
+ $('nextCheck').innerHTML=!s.state?'':`<h3>${icon('bulb')}What should I check next?</h3><h4>${e(c.name)}</h4>${c.detail?`<p>${e(c.detail)}</p>`:''}${c.pairs?`<p class="checkStats">Reference data for ${c.known} of ${c.total} leading profiles · ${c.pairs} distinguishable pair${c.pairs===1?'':'s'}</p>`:''}<p>${e(c.why)}</p>${c.alternative?`<p><b>Also useful</b> · ${e(c.alternative)}</p>`:''}${(c.id==='ph'||c.id==='water')?'<p>Only use compatible, documented results.</p>':''}${jump!==s.step?btn('goto','View '+stages[jump].toLowerCase(),'plain','',`data-step="${jump}"`):''}`
  if($('phInfo'))$('phInfo').textContent=s.ph!==''&&!usablePH(s)?'Check the pH value. It is outside the comparison range.':usablePH(s)&&s.basis==='unknown'?'Select the pH basis to use this result in matching.':usablePH(s)&&s.basis==='other'?(concentrationKnown(s)&&DB.some(x=>x.phRefs?.some(r=>r.gL===+s.concentration))?'Using matching concentration references where available. Check the reported temperature and grade.':'Using broad pH bands only.') :''
  const mobile=$('showMobile')
  if(mobile){mobile.textContent='View shortlist';mobile.style.display=s.state?'':'none'}
@@ -181,8 +185,10 @@ function library(mode){
 }
 function profile(x){
  const h=rank(s).find(a=>a.x.id===x.id)
- modal(x.name,`<div class="row"><b>${e(fm(x))}</b><span class="small">CAS ${x.cas}</span></div>`+terms([['Also called',x.aka],['Physical state',types[x.state]],['Typical colour',x.color.map(k=>colours[k]).join(', ')],['Forms',x.shape.map(k=>appearances[k]).join(', ')],['Water behaviour',waterLabels[x.water]||'Not compared'],['Aqueous pH',x.id===1044?'8.0–8.6 at 1% under JECFA conditions':phBands(x).map(k=>phLabels[k]).join(' or ')||'Not compared'],['Liquid density',x.density?'Approx. '+x.density+' g/mL':''],['Process tags',x.industry.map(k=>sectors[k]).join(', ')]])+
+ modal(x.name,`<div class="row"><b>${e(fm(x))}</b><span class="small">CAS ${x.cas}</span></div>`+terms([['Also called',x.aka],['Physical state',types[x.state]],['Typical colour',x.color.map(k=>colours[k]).join(', ')],['Forms',x.shape.map(k=>appearances[k]).join(', ')],['Water behaviour',waterLabels[x.water]||'Not compared'],['Aqueous pH',x.id===1044?'8.0–8.6 at 1% under JECFA conditions':phBands(x).map(k=>phLabels[k]).join(' or ')||'Not compared'],['True solid density',x.rho?densityLabel(x.rho)+' (approx.)':''],['Ion family',screenIons[x.screenIon]||''],['Liquid density',x.density?'Approx. '+x.density+' g/mL':''],['Process tags',x.industry.map(k=>sectors[k]).join(', ')]])+
  `<p class="space small">${sourceLink(x)} ${x.id===1044?' · '+ext('https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-407.pdf','JECFA reference'):''}</p>
+ ${x.formSource?ext(x.formSource,'Form reference'):''} ${x.propertySource?ext(x.propertySource,'Additional property source'):''}
+ ${x.reviewWater?'<p class="warn">Recorded solubility does not establish safe contact with water. Refer to the safety card and specialist review.</p>':''}
  ${(x.phRefs||[]).map(r=>`<p class="small space">pH ${e(phReferenceText(r))} · ${ext(r.url,'Supplier data')}</p>`).join('')}
  <p class="small space">Typical properties and process associations are approximate screening aids. Check the original reference and product grade. Do not infer compatibility from this profile.</p>
  ${h?`<h3>Evidence in this case</h3><p class="small">${e(h.pos.join(' · ')||'No distinguishing evidence yet.')}</p><p class="small red">${e(h.neg.join(' · '))}</p>`:''}
@@ -190,10 +196,10 @@ function profile(x){
 }
 function about(){
  modal('Method & sources',`<p>ChemPath ranks a limited set of industrial chemical profiles. It cannot establish the identity of arbitrary unknowns.</p>
- <h3>How matching works</h3><p class="small">Physical state defines the comparison group. A sludge includes potential solid and liquid constituents. A named lab finding can bring in a profile from another group. Matching appearance, process tags and site inventory add support. Missing properties stay neutral. A conflict reduces the rank. Fewer conflicts break a score tie. Profiles still tied share a rank. All ties at fifth place are included, with library order used only for display. Some solids can appear white in bulk and colourless as individual crystals.</p>
+ <h3>How matching works</h3><p class="small">Physical state defines the comparison group. A sludge includes potential solid and liquid constituents. A named lab finding can bring in a profile from another group. Matching appearance, process tags and site inventory add support. Missing reference values earn no match or conflict. When a reference is incomplete, ChemPath partially normalises the remaining positive evidence, capped at 1.5 points. Inventory, process, behaviour, ion screens and lab results are scored separately. A conflict reduces the rank. Fewer conflicts break a score tie. Profiles still tied share a rank. All ties at fifth place are included, with library order used only for display. Some solids can appear white in bulk and colourless as individual crystals.</p>
  <p class="small">The values are heuristic, without a probability interpretation. A returned compound identification carries more weight than a screening match. Positive elemental and ion findings can support several profiles. They do not establish a unique salt. Notes are never interpreted automatically.</p>
- <h3>Simple tests</h3><p class="small">The next check compares how many pairs of leading profiles have different recorded properties. The ranking gives lower effort observations a slight preference. It does not use local quotes or guaranteed laboratory times.</p>
- <p class="small">For screening only, approximate aqueous pH bands use boundaries at 6, 8 and 10. Temperature, concentration and mixtures shift these bands. Choose Other documented preparation to add g/L. Matching concentrations use product references for urea, potassium chloride, sodium metabisulphite and copper(II) sulphate pentahydrate. A single reported value is not an exclusion limit. No concentration interpolation or temperature correction is applied. Sodium bicarbonate retains its separate 1% reference. See individual profiles for conditions. Liquid densities are rounded. Water behaviour groups vary with temperature and formulation.</p>
+ <h3>Simple tests</h3><p class="small">The next check favours properties that separate more pairs of close contenders, have broad reference coverage and require less effort. Recommendations refer to recorded observations or compatible existing results. True solid density uses approximate values from safety cards or the linked source. A difference within 6% supports a match, while more than 18% is flagged. Values between those limits are inconclusive. Positive ion screens give modest support only and are superseded by a lab finding for the same ion. Costs and turnaround times vary by laboratory.</p>
+ <p class="small">For screening only, approximate aqueous pH bands use boundaries at 6, 8 and 10. Temperature, concentration and mixtures shift these bands. Choose Other documented preparation to add g/L. Matching concentrations use product references for urea, potassium and calcium chlorides, sodium persulphate, sodium metabisulphite and copper(II) sulphate pentahydrate. A single reported value is not an exclusion limit. No concentration interpolation or temperature correction is applied. Sodium bicarbonate retains its separate 1% reference. See individual profiles for conditions. Liquid densities are rounded. Water behaviour groups vary with temperature and formulation.</p>
  <h3>Use and limitations</h3><p class="small">For competent technical reviewers. Never use a shortlist to authorise handling or mixing. Confirm compatibility before sampling. Escalate active releases, unstable material and suspected radiation through site procedures.</p>
  <h3>Reference sources</h3><ul>
  <li>${ext('https://www.inchem.org/pages/icsc.html','ILO/WHO International Chemical Safety Cards')} and linked supplier profiles for identities and physical properties. Industry tags, screening bands and matching rules are ChemPath interpretations.</li>
@@ -255,7 +261,7 @@ function readCase(v){
  assert((old||v.version===3)&&a&&typeof a==='object')
  let b=fresh()
  for(const k of Object.keys(b))if(typeof b[k]==='string'){
-  if(k==='concentration'&&a[k]===undefined)continue // Older v3 cases
+  if(['concentration','ionScreen','solidDensity'].includes(k)&&a[k]===undefined)continue // Older v3 cases
   assert(typeof a[k]==='string'&&a[k].length<20000);b[k]=a[k]
  }
  for(const [k,obj] of Object.entries({state:types,sector:sectors,colour:colours,basis:basisLabels,water:{...waterLabels,uncertain:1,na:1},acid:{yes:1,no:1,uncertain:1,na:1}}))assert(b[k]===''||Object.hasOwn(obj,b[k]))
@@ -266,6 +272,8 @@ function readCase(v){
  for(const k of Object.keys(signals)){const val=a.observed?.[k];if(val!==undefined){assert(typeof val==='string'&&Object.hasOwn(statusLabels,val));b.observed[k]=val}}
  assert(Number.isInteger(a.step)&&a.step>=0&&a.step<=4)
  b.step=b.state?a.step:0
+ assert(!b.solidDensity||solidReading(b))
+ assert(!b.ionScreen||(b.state==='solid'&&(b.ionScreen==='uncertain'||Object.hasOwn(screenIons,b.ionScreen))))
  assert(!b.concentration||concentrationKnown(b))
  assert(!b.ph||numeric(b.ph,-2,16));assert(!b.density||numeric(b.density,.01,25))
  assert(Array.isArray(a.lab)&&a.lab.length<500)
@@ -288,13 +296,14 @@ function chooseState(k){
  s.state=k
  s.shape=s.shape.filter(f=>formsFor(k).includes(f))
  if(k!=='liquid')s.density=''
+ if(k!=='solid'){s.solidDensity='';s.ionScreen=''}
  if(k==='gas'||k==='unknown'){s.ph='';s.water='';s.basis='unknown';s.concentration='';s.acid=''}
 }
 function pick(b){
  const k=b.dataset.key,v=b.dataset.value
  if(k==='state'){
   if(s.state===v)return
-  if((['gas','unknown'].includes(v)&&(s.water||s.ph||s.acid))||s.density||s.shape.some(t=>!formsFor(v).includes(t))){
+  if((['gas','unknown'].includes(v)&&(s.water||s.ph||s.acid))||s.density||s.solidDensity||s.ionScreen||s.shape.some(t=>!formsFor(v).includes(t))){
    confirmAction('Change physical state?','Incompatible appearance and screening fields will be cleared. The laboratory record will stay in this case.',()=>{chooseState(v);draw()},'Change state');return
   }
   chooseState(v)
